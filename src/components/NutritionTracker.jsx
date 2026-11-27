@@ -96,6 +96,8 @@ function NutritionCard({ title, value, unit, color }) {
 
 export default function NutritionTracker({ autoOpen = false }) {
   const [meals, setMeals] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [exerciseCalories, setExerciseCalories] = useState(0);
 
   const [macroGoals, setMacroGoals] = useState({});
@@ -120,13 +122,21 @@ export default function NutritionTracker({ autoOpen = false }) {
   const [offlineMessage, setOfflineMessage] = useState("");
 
   useEffect(() => {
+    let active = true;
     Promise.all([nutritionService.getLogsForDate(getLocalDate()), nutritionService.getGoals(), workoutService.getWorkouts()]).then(([logs, savedGoals, workouts]) => {
+      if (!active) return;
       setMeals(logs.map((log) => ({ id: log.id, date: log.meal_date, mealType: log.meal_type, name: log.food_name, quantity: Number(log.quantity) || 0, calories: Number(log.calories) || 0, protein: Number(log.protein_g) || 0, carbs: Number(log.carbs_g) || 0, fat: Number(log.fat_g) || 0 })));
       setExerciseCalories(calculateExerciseCalories(workouts, getLocalDate()));
       const goals = savedGoals || {};
       setMacroGoals({ calories: goals.daily_calories, protein: goals.daily_protein_g, carbs: goals.daily_carbs_g, fat: goals.daily_fat_g });
       setGoalForm({ calories: goals.daily_calories, protein: goals.daily_protein_g, carbs: goals.daily_carbs_g, fat: goals.daily_fat_g });
+    }).catch((error) => {
+      console.error("Unable to load nutrition data:", error);
+      if (active) setLoadError(error.message || "Unable to load your nutrition data.");
+    }).finally(() => {
+      if (active) setLoading(false);
     });
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
@@ -215,7 +225,7 @@ export default function NutritionTracker({ autoOpen = false }) {
       await nutritionService.updateGoals({ daily_calories: newGoals.calories, daily_protein_g: newGoals.protein, daily_carbs_g: newGoals.carbs, daily_fat_g: newGoals.fat });
       setMacroGoals(newGoals);
       setShowGoalForm(false);
-    } catch { alert("Unable to save nutrition goals. Please try again."); }
+    } catch (error) { alert(error.message || "Unable to save nutrition goals. Please try again."); }
   };
 
   const searchOnlineFoods = (query) => {
@@ -235,11 +245,14 @@ export default function NutritionTracker({ autoOpen = false }) {
     const payload = { meal_date: today, meal_type: selectedMealType, food_name: food.name, quantity: food.grams || null, quantity_unit: food.grams ? food.unit || "g" : null, calories: food.calories, protein_g: food.protein, carbs_g: food.carbs, fat_g: food.fat };
     try {
       const clientId = !navigator.onLine ? crypto.randomUUID() : null;
-      const saved = navigator.onLine ? await nutritionService.addLog(payload) : { ...payload, id: clientId };
-      if (clientId) enqueue({ type: "nutritionLog", clientId, payload });
+      const queuedPayload = clientId ? { ...payload, id: clientId } : payload;
+      const saved = navigator.onLine
+        ? await nutritionService.addLog(queuedPayload)
+        : { ...queuedPayload, id: clientId };
+      if (clientId) await enqueue({ type: "nutritionLog", clientId, payload: queuedPayload });
       setMeals((current) => [{ id: saved.id, date: saved.meal_date, mealType: saved.meal_type, name: saved.food_name, quantity: Number(saved.quantity) || Number(food.grams) || 0, calories: Number(saved.calories) || 0, protein: Number(saved.protein_g) || 0, carbs: Number(saved.carbs_g) || 0, fat: Number(saved.fat_g) || 0 }, ...current]);
       setShowAddMeal(false);
-    } catch { alert("Unable to save meal. Please try again."); }
+    } catch (error) { alert(error.message || "Unable to save meal. Please try again."); }
   };
 
   const selectFood = (food) => {
@@ -299,13 +312,13 @@ export default function NutritionTracker({ autoOpen = false }) {
       if (cancelQueuedCreate(id)) {
         setOfflineMessage("Meal removal queued and will sync when you are online.");
       } else if (!navigator.onLine) {
-        enqueue({ type: "nutritionLogDelete", payload: { id } });
+        await enqueue({ type: "nutritionLogDelete", payload: { id } });
         setOfflineMessage("Meal removal queued and will sync when you are online.");
       } else if (navigator.onLine) {
         await nutritionService.deleteLog(id);
       }
       setMeals((current) => current.filter((meal) => meal.id !== id));
-    } catch { alert("Unable to remove meal. Please try again."); }
+    } catch (error) { alert(error.message || "Unable to remove meal. Please try again."); }
   };
 
   const editMeal = async (meal) => {
@@ -318,43 +331,83 @@ export default function NutritionTracker({ autoOpen = false }) {
       if (updateQueuedCreate(meal.id, updates)) {
         setOfflineMessage("Meal edit queued and will sync when you are online.");
       } else if (!navigator.onLine) {
-        enqueue({ type: "nutritionLogUpdate", payload: { id: meal.id, updates } });
+        await enqueue({ type: "nutritionLogUpdate", payload: { id: meal.id, updates } });
         setOfflineMessage("Meal edit queued and will sync when you are online.");
       } else if (navigator.onLine) {
         await nutritionService.updateLog(meal.id, updates);
       }
       setMeals((current) => current.map((item) => item.id === meal.id ? { ...item, name: updates.food_name, calories } : item));
-    } catch { alert("Unable to edit meal. Please try again."); }
+    } catch (error) { alert(error.message || "Unable to edit meal. Please try again."); }
   };
 
   const clearToday = async () => {
     if (!window.confirm("Clear all meals for today?")) return;
     try {
       if (!navigator.onLine) {
-        meals.forEach((meal) => {
-          if (!cancelQueuedCreate(meal.id)) enqueue({ type: "nutritionLogDelete", payload: { id: meal.id } });
-        });
+        await Promise.all(meals.map(async (meal) => {
+          if (!cancelQueuedCreate(meal.id)) {
+            await enqueue({ type: "nutritionLogDelete", payload: { id: meal.id } });
+          }
+        }));
         setOfflineMessage("Meal clearing queued and will sync when you are online.");
       } else {
         await Promise.all(meals.map((meal) => nutritionService.deleteLog(meal.id)));
       }
       setMeals([]);
-    } catch { alert("Unable to clear today's meals. Please try again."); }
+    } catch (error) { alert(error.message || "Unable to clear today's meals. Please try again."); }
   };
 
   const copyPreviousMeals = async () => {
-    if (!meals.length) return;
     try {
-      await Promise.all(meals.map((meal) => nutritionService.addLog({ meal_date: getLocalDate(), meal_type: meal.mealType, food_name: meal.name, quantity: meal.quantity || null, quantity_unit: meal.quantity ? "g" : null, calories: meal.calories, protein_g: meal.protein, carbs_g: meal.carbs, fat_g: meal.fat })));
-      setMeals((current) => [...current, ...meals.map((meal) => ({ ...meal, id: `${meal.id}-copy-${Date.now()}` }))]);
-    } catch {
-      alert("Unable to copy yesterday's meals. Please try again.");
+      const yesterday = new Date();
+      yesterday.setDate(yesterday.getDate() - 1);
+      const previousMeals = await nutritionService.getLogsForDate(getLocalDate(yesterday));
+      if (!previousMeals.length) {
+        setOfflineMessage("No meals were logged yesterday.");
+        return;
+      }
+
+      const copies = await Promise.all(previousMeals.map(async (meal) => {
+        const clientId = !navigator.onLine ? crypto.randomUUID() : null;
+        const payload = {
+          ...(clientId ? { id: clientId } : {}),
+          meal_date: getLocalDate(),
+          meal_type: meal.meal_type,
+          food_name: meal.food_name,
+          quantity: meal.quantity || null,
+          quantity_unit: meal.quantity_unit || null,
+          calories: meal.calories,
+          protein_g: meal.protein_g,
+          carbs_g: meal.carbs_g,
+          fat_g: meal.fat_g,
+        };
+        if (clientId) {
+          await enqueue({ type: "nutritionLog", clientId, payload });
+          return { ...meal, ...payload };
+        }
+        return nutritionService.addLog(payload);
+      }));
+      setMeals((current) => [...copies.map((meal) => ({
+        id: meal.id,
+        date: meal.meal_date,
+        mealType: meal.meal_type,
+        name: meal.food_name,
+        quantity: Number(meal.quantity) || 0,
+        calories: Number(meal.calories) || 0,
+        protein: Number(meal.protein_g) || 0,
+        carbs: Number(meal.carbs_g) || 0,
+        fat: Number(meal.fat_g) || 0,
+      })), ...current]);
+    } catch (error) {
+      alert(error.message || "Unable to copy yesterday's meals. Please try again.");
     }
   };
 
   return (
     <div className="nutrition-container">
       {offlineMessage && <p className="offline-notice" role="status">{offlineMessage}</p>}
+      {loading && <p role="status">Loading nutrition data…</p>}
+      {loadError && <p role="alert">{loadError}</p>}
       <div className="nutrition-header">
         <h2>Nutrition Tracker</h2>
         <div className="nutrition-header-buttons">

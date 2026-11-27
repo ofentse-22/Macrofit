@@ -150,7 +150,7 @@ export default function WeightTracker({ autoOpen = false }) {
     try {
       if (!navigator.onLine) {
         const clientId = crypto.randomUUID();
-        enqueue({ type: "weightLog", clientId, payload: { weight: Number(newWeight), date: today } });
+        await enqueue({ type: "weightLog", clientId, payload: { weight: Number(newWeight), date: today } });
         setWeightHistory((current) => [{ id: clientId, date: today, weight: Number(newWeight), addedAt: new Date().toISOString() }, ...current]);
       } else {
         await weightService.addLog(Number(newWeight), today);
@@ -158,7 +158,7 @@ export default function WeightTracker({ autoOpen = false }) {
       await loadWeightHistory();
       setNewWeight("");
       setShowWeightForm(false);
-    } catch { alert("Unable to save weight. Please try again."); }
+    } catch (error) { alert(error.message || "Unable to save weight. Please try again."); }
   };
 
   const saveWeightGoals = async (e) => {
@@ -183,14 +183,14 @@ export default function WeightTracker({ autoOpen = false }) {
         setWeightHistory((current) => current.filter((entry) => entry.id !== id));
         setOfflineMessage("Weight deletion queued and will sync when you are online.");
       } else if (!navigator.onLine) {
-        enqueue({ type: "weightLogDelete", payload: { id } });
+        await enqueue({ type: "weightLogDelete", payload: { id } });
         setWeightHistory((current) => current.filter((entry) => entry.id !== id));
         setOfflineMessage("Weight deletion queued and will sync when you are online.");
       } else if (navigator.onLine) {
         await weightService.deleteLog(id);
         await loadWeightHistory();
       }
-    } catch { alert("Unable to delete weight entry. Please try again."); }
+    } catch (error) { alert(error.message || "Unable to delete weight entry. Please try again."); }
   };
 
   const editEntry = async (entry) => {
@@ -203,29 +203,31 @@ export default function WeightTracker({ autoOpen = false }) {
         setWeightHistory((current) => current.map((item) => item.id === entry.id ? { ...item, weight } : item));
         setOfflineMessage("Weight edit queued and will sync when you are online.");
       } else if (!navigator.onLine) {
-        enqueue({ type: "weightLogUpdate", payload: { id: entry.id, updates } });
+        await enqueue({ type: "weightLogUpdate", payload: { id: entry.id, updates } });
         setWeightHistory((current) => current.map((item) => item.id === entry.id ? { ...item, weight } : item));
         setOfflineMessage("Weight edit queued and will sync when you are online.");
       } else if (navigator.onLine) {
         await weightService.updateLog(entry.id, updates);
         await loadWeightHistory();
       }
-    } catch { alert("Unable to edit weight entry. Please try again."); }
+    } catch (error) { alert(error.message || "Unable to edit weight entry. Please try again."); }
   };
 
   const clearAll = async () => {
     if (!window.confirm("Clear all weight history? This cannot be undone.")) return;
     try {
       if (!navigator.onLine) {
-        weightHistory.forEach((entry) => {
-          if (!cancelQueuedCreate(entry.id)) enqueue({ type: "weightLogDelete", payload: { id: entry.id } });
-        });
+        await Promise.all(weightHistory.map(async (entry) => {
+          if (!cancelQueuedCreate(entry.id)) {
+            await enqueue({ type: "weightLogDelete", payload: { id: entry.id } });
+          }
+        }));
         setOfflineMessage("Weight history clearing queued and will sync when you are online.");
       } else {
         await weightService.deleteAll();
       }
       setWeightHistory([]);
-    } catch { alert("Unable to clear weight history. Please try again."); }
+    } catch (error) { alert(error.message || "Unable to clear weight history. Please try again."); }
   };
 
   const recentTrendData = weightHistory.slice(0, 10).reverse();
@@ -415,7 +417,7 @@ export default function WeightTracker({ autoOpen = false }) {
                 const change = prevEntry ? (entry.weight - prevEntry.weight).toFixed(1) : null;
 
                 return (
-                  <div key={entry.date} className="table-row">
+                  <div key={entry.id} className="table-row">
                     <span className="col-date">
                       {new Date(`${entry.date}T00:00:00`).toLocaleDateString("en-US", {
                         month: "short",

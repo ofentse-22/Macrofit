@@ -245,6 +245,8 @@ export const workoutService = {
 
     if (fetchError) throw fetchError;
 
+    if (Date.parse(workout.last_completed_at) === Date.parse(completedAt)) return workout;
+
     const totalSets = Number.isFinite(Number(workout.sets)) ? Number(workout.sets) : 0;
     const completedSets = Number.isFinite(Number(workout.completed_sets)) ? Number(workout.completed_sets) : 0;
     if (totalSets < 1 || completedSets >= totalSets) return workout;
@@ -369,19 +371,22 @@ export const nutritionService = {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('User not authenticated');
 
-    const { data, error } = await supabase
-      .from('nutrition_logs')
-      .insert([{
-        user_id: user.id,
-        ...logData,
-        created_at: new Date(),
-      }])
-      .select();
+    const record = {
+      ...logData,
+      user_id: user.id,
+      created_at: new Date(),
+    };
+    const query = record.id
+      ? supabase.from('nutrition_logs').upsert([record], { onConflict: 'id' })
+      : supabase.from('nutrition_logs').insert([record]);
+    const { data, error } = await query.select();
 
     if (!error) return data?.[0];
     if (!isMissingTableError(error)) throw new Error(`Error adding nutrition log: ${error.message}`);
-    const entry = { id: crypto.randomUUID(), ...logData, created_at: new Date().toISOString() };
-    const { data: authData, error: authError } = await supabase.auth.updateUser({ data: { ...user.user_metadata, nutrition_logs: [entry, ...(user.user_metadata?.nutrition_logs || [])].slice(0, 250) } });
+    const entry = { ...logData, id: logData.id || crypto.randomUUID(), created_at: new Date().toISOString() };
+    const existingLogs = user.user_metadata?.nutrition_logs || [];
+    const nextLogs = [entry, ...existingLogs.filter((log) => log.id !== entry.id)].slice(0, 250);
+    const { data: authData, error: authError } = await supabase.auth.updateUser({ data: { ...user.user_metadata, nutrition_logs: nextLogs } });
     if (authError) throw new Error(`Error adding nutrition log: ${authError.message}`);
     return authData.user?.user_metadata?.nutrition_logs?.[0] || entry;
   },
@@ -595,12 +600,12 @@ export const bodyCompositionService = {
     if (!user) return [];
 
     const { data, error } = await supabase
-      .from('body_composition')
-      .select('*, measurement_date:date')
+      .from('body_composition_logs')
+      .select('*')
       .eq('user_id', user.id)
-      .gte('date', startDate)
-      .lte('date', endDate)
-      .order('date', { ascending: true });
+      .gte('measurement_date', startDate)
+      .lte('measurement_date', endDate)
+      .order('measurement_date', { ascending: true });
 
     if (error) {
       console.error('Error fetching body composition logs:', error);
@@ -615,24 +620,21 @@ export const bodyCompositionService = {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error('User not authenticated');
 
-    // Convert the app's field names to the actual Supabase
-    // body_composition table column names.
     const record = {
       user_id: user.id,
-      bmi: data.bmi ?? null,
-      body_fat: data.body_fat ?? null,
-      weight: data.weight ?? data.weight_kg ?? null,
-      lean_mass: data.lean_mass ?? null,
-      fat_mass: data.fat_mass ?? null,
-      bmr: data.bmr ?? null,
-      maintenance: data.maintenance ?? null,
-      date: data.date ?? data.measurement_date ?? new Date().toISOString().split('T')[0],
+      measurement_date: data.measurement_date ?? data.date ?? new Date().toISOString().split('T')[0],
+      weight_kg: data.weight_kg ?? data.weight ?? null,
+      body_fat_percentage: data.body_fat_percentage ?? data.body_fat ?? null,
+      muscle_mass_kg: data.muscle_mass_kg ?? data.lean_mass ?? null,
+      water_percentage: data.water_percentage ?? null,
+      bone_mass_kg: data.bone_mass_kg ?? null,
+      notes: data.notes ?? null,
     };
 
     const { data: result, error } = await supabase
-      .from('body_composition')
+      .from('body_composition_logs')
       .insert([record])
-      .select('*, measurement_date:date');
+      .select('*');
 
     if (error) {
       throw new Error(`Error adding body composition log: ${error.message}`);
@@ -647,10 +649,10 @@ export const bodyCompositionService = {
     if (!user) return null;
 
     const { data, error } = await supabase
-      .from('body_composition')
-      .select('*, measurement_date:date')
+      .from('body_composition_logs')
+      .select('*')
       .eq('user_id', user.id)
-      .order('date', { ascending: false })
+      .order('measurement_date', { ascending: false })
       .limit(1)
       .single();
 
@@ -667,7 +669,7 @@ export const bodyCompositionService = {
     if (!user) throw new Error('User not authenticated');
 
     const { error } = await supabase
-      .from('body_composition')
+      .from('body_composition_logs')
       .delete()
       .eq('id', id)
       .eq('user_id', user.id);

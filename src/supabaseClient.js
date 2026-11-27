@@ -1,58 +1,57 @@
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+const environment = import.meta.env || {};
+const supabaseUrl = environment.VITE_SUPABASE_URL?.trim() || '';
+const supabaseAnonKey = environment.VITE_SUPABASE_ANON_KEY?.trim() || '';
+
+let client;
+let configurationError = '';
 
 if (!supabaseUrl || !supabaseAnonKey) {
-  throw new Error('Missing Supabase configuration. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in your .env file.');
+  configurationError = 'Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to enable account features.';
+} else {
+  try {
+    const url = new URL(supabaseUrl);
+    if (!['http:', 'https:'].includes(url.protocol)) {
+      throw new Error('Unsupported protocol');
+    }
+
+    client = createClient(supabaseUrl, supabaseAnonKey, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+      },
+    });
+  } catch {
+    configurationError = 'Supabase configuration is invalid. Check VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.';
+  }
 }
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
-  auth: {
-    persistSession: true,
-    autoRefreshToken: true,
-  }
-});
+function createUnavailableClient(message) {
+  const error = { message };
+  const unavailableResponse = async () => ({
+    data: { user: null, session: null },
+    error,
+  });
 
-const originalGetUser = supabase.auth.getUser.bind(supabase.auth);
-let cachedUserResult = null;
-let cachedUserAt = 0;
-let unavailableUntil = 0;
-let pendingUserRequest = null;
-const USER_CACHE_MS = 15000;
-const NETWORK_COOLDOWN_MS = 30000;
+  return {
+    auth: {
+      getUser: unavailableResponse,
+      getSession: unavailableResponse,
+      signUp: unavailableResponse,
+      signInWithPassword: unavailableResponse,
+      signOut: async () => ({ error }),
+      updateUser: unavailableResponse,
+      onAuthStateChange: () => ({
+        data: { subscription: { unsubscribe() {} } },
+      }),
+    },
+    from() {
+      throw new Error(message);
+    },
+  };
+}
 
-// Prevent every mounted page from retrying the same unavailable auth endpoint.
-supabase.auth.getUser = async (...args) => {
-  const now = Date.now();
-  if (now < unavailableUntil) return { data: { user: null }, error: null };
-  if (cachedUserResult && now - cachedUserAt < USER_CACHE_MS) return cachedUserResult;
-  if (pendingUserRequest) return pendingUserRequest;
-
-  pendingUserRequest = (async () => {
-    try {
-      const result = await originalGetUser(...args);
-      if (!result.error) {
-        cachedUserResult = result;
-        cachedUserAt = now;
-        return result;
-      }
-
-      if (/fetch|network|closed|failed/i.test(result.error.message || "")) {
-        unavailableUntil = now + NETWORK_COOLDOWN_MS;
-        return { data: { user: null }, error: null };
-      }
-      return result;
-    } catch (error) {
-      if (/fetch|network|closed|failed/i.test(error.message || "")) {
-        unavailableUntil = now + NETWORK_COOLDOWN_MS;
-        return { data: { user: null }, error: null };
-      }
-      throw error;
-    } finally {
-      pendingUserRequest = null;
-    }
-  })();
-
-  return pendingUserRequest;
-};
+export const supabaseConfigured = Boolean(client);
+export const supabaseConfigError = configurationError;
+export const supabase = client || createUnavailableClient(configurationError);

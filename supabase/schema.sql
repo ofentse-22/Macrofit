@@ -251,6 +251,7 @@ ALTER TABLE nutrition_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE nutrition_goals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE weight_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE body_composition_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE exercise_library ENABLE ROW LEVEL SECURITY;
 ALTER TABLE achievements ENABLE ROW LEVEL SECURITY;
 ALTER TABLE streaks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE reminders ENABLE ROW LEVEL SECURITY;
@@ -376,6 +377,9 @@ CREATE POLICY "Users can insert their own body composition" ON body_composition_
 
 CREATE POLICY "Users can update their own body composition" ON body_composition_logs
   FOR UPDATE USING (auth.uid() = user_id);
+
+CREATE POLICY "Users can delete their own body composition" ON body_composition_logs
+  FOR DELETE USING (auth.uid() = user_id);
 
 -- Exercise library: Everyone can read
 CREATE POLICY "Everyone can view exercises" ON exercise_library

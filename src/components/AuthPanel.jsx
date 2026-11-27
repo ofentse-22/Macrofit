@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { supabase } from "../supabaseClient";
+import { supabase, supabaseConfigured, supabaseConfigError } from "../supabaseClient";
 import UserProfile from "./UserProfile";
 
 export default function AuthPanel() {
@@ -9,23 +9,37 @@ export default function AuthPanel() {
   const [fullName, setFullName] = useState("");
   const [signupProfile] = useState({ gender: "", age: "", height_cm: "", weight_kg: "" });
   const [user, setUser] = useState(null);
-  const [message, setMessage] = useState(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [message, setMessage] = useState(() => (
+    supabaseConfigured ? null : { type: "error", text: supabaseConfigError }
+  ));
+  const [isLoading, setIsLoading] = useState(supabaseConfigured);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     let isMounted = true;
+    if (!supabaseConfigured) {
+      return () => { isMounted = false; };
+    }
+
     const loadUser = async () => {
-      const { data, error } = await supabase.auth.getUser();
-      if (!isMounted) return;
-      if (error) setMessage({ type: "error", text: "Unable to connect to the account service. Please try again shortly." });
-      setUser(data.user ?? null);
-      setIsLoading(false);
+      try {
+        const { data, error } = await supabase.auth.getUser();
+        if (!isMounted) return;
+        if (error && error.name !== "AuthSessionMissingError") {
+          setMessage({ type: "error", text: error.message || "Unable to connect to the account service." });
+        }
+        setUser(data.user ?? null);
+      } catch (error) {
+        if (isMounted) setMessage({ type: "error", text: error.message || "Unable to connect to the account service." });
+      } finally {
+        if (isMounted) setIsLoading(false);
+      }
     };
-    loadUser();
+
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       if (isMounted) setUser(session?.user ?? null);
     });
+    loadUser();
     return () => { isMounted = false; subscription.unsubscribe(); };
   }, []);
 
@@ -34,6 +48,10 @@ export default function AuthPanel() {
   const handleAuth = async (event) => {
     event.preventDefault();
     setMessage(null);
+    if (!supabaseConfigured) {
+      setMessage({ type: "error", text: supabaseConfigError });
+      return;
+    }
     const cleanEmail = email.trim();
     if (!cleanEmail || !password) return setMessage({ type: "error", text: "Enter your email address and password." });
     if (mode === "signup" && password.length < 6) return setMessage({ type: "error", text: "Use a password with at least 6 characters." });
@@ -57,17 +75,26 @@ export default function AuthPanel() {
         setUser(data.user);
         setMessage({ type: "success", text: "Logged in successfully." });
       }
-    } catch {
-      setMessage({ type: "error", text: "Authentication failed. Check your details and try again." });
+    } catch (error) {
+      setMessage({ type: "error", text: error.message || "Authentication failed. Check your details and try again." });
     } finally { setIsSubmitting(false); }
   };
 
   const logout = async () => {
+    if (!supabaseConfigured) {
+      setMessage({ type: "error", text: supabaseConfigError });
+      return;
+    }
     setIsSubmitting(true);
-    const { error } = await supabase.auth.signOut();
-    if (error) setMessage({ type: "error", text: "Unable to log out right now. Please try again." });
-    else { setUser(null); setPassword(""); setMessage({ type: "success", text: "You have been logged out." }); }
-    setIsSubmitting(false);
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) setMessage({ type: "error", text: error.message || "Unable to log out right now. Please try again." });
+      else { setUser(null); setPassword(""); setMessage({ type: "success", text: "You have been logged out." }); }
+    } catch (error) {
+      setMessage({ type: "error", text: error.message || "Unable to log out right now. Please try again." });
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   if (isLoading) return <div className="auth-panel auth-loading">Loading your account…</div>;

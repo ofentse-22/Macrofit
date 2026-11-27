@@ -31,6 +31,7 @@ export default function WorkoutTracker() {
   const [restTime, setRestTime] = useState("60");
   const [editingId, setEditingId] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -65,16 +66,19 @@ export default function WorkoutTracker() {
 
     loadExercises().catch((error) => {
       console.error("Error loading workouts:", error);
+      setLoadError(error.message || "Unable to load your workout.");
       setLoading(false);
     });
   }, []);
 
   const filteredExercises = useMemo(() => {
+    if (!category) return [];
+
     const normalizedQuery = searchTerm.trim().toLowerCase();
     const uniqueExercises = new Map();
     catalogExercises.forEach((exercise) => {
       const baseName = getExerciseBaseName(exercise.name);
-      const matchesCategory = !category || exercise.category === category;
+      const matchesCategory = exercise.category === category;
       const matchesSearch = normalizedQuery.length === 0 || baseName.toLowerCase().includes(normalizedQuery);
       const identity = normalizeExerciseName(baseName);
       if (matchesCategory && matchesSearch && identity && !uniqueExercises.has(identity)) {
@@ -119,7 +123,7 @@ export default function WorkoutTracker() {
       alert("Exercise added successfully!");
       setExercises(prev => [saved, ...prev]);
       clearForm();
-    } catch { alert("Unable to save exercise. Please try again."); }
+    } catch (error) { alert(error.message || "Unable to save exercise. Please try again."); }
   };
 
   const updateExercise = async () => {
@@ -138,7 +142,7 @@ export default function WorkoutTracker() {
 
     try {
       if (!navigator.onLine) {
-        enqueue({ type: "workoutUpdate", payload: { id: editingId, updates } });
+        await enqueue({ type: "workoutUpdate", payload: { id: editingId, updates } });
       } else {
         await workoutService.updateWorkout(editingId, updates);
       }
@@ -150,7 +154,7 @@ export default function WorkoutTracker() {
       ));
       setEditingId(null);
       clearForm();
-    } catch { alert("Unable to update exercise. Please try again."); }
+    } catch (error) { alert(error.message || "Unable to update exercise. Please try again."); }
   };
 
   const deleteExercise = async (id) => {
@@ -158,12 +162,12 @@ export default function WorkoutTracker() {
 
     try {
       if (!navigator.onLine) {
-        enqueue({ type: "workoutDelete", payload: { id } });
+        await enqueue({ type: "workoutDelete", payload: { id } });
       } else {
         await workoutService.deleteWorkout(id);
       }
       setExercises(current => current.filter(ex => ex.id !== id));
-    } catch { alert("Unable to delete exercise. Please try again."); }
+    } catch (error) { alert(error.message || "Unable to delete exercise. Please try again."); }
   };
 
   const editExercise = (exercise) => {
@@ -185,7 +189,7 @@ export default function WorkoutTracker() {
     const nextCompletedSets = Math.min(completedSets + 1, totalSets);
     const completedAt = new Date().toISOString();
     if (!navigator.onLine) {
-      enqueue({ type: "workoutSet", payload: { id, completedAt } });
+      await enqueue({ type: "workoutSet", payload: { id, completedAt } });
       setExercises(current => current.map(ex => ex.id === id ? { ...ex, completed_sets: nextCompletedSets, last_completed_at: completedAt } : ex));
       return;
     }
@@ -196,18 +200,22 @@ export default function WorkoutTracker() {
           ? { ...ex, completed_sets: nextCompletedSets, last_completed_at: completedAt }
           : ex
       ));
-    } catch { alert("Unable to complete set. Please try again."); }
+    } catch (error) { alert(error.message || "Unable to complete set. Please try again."); }
   };
 
   const resetExercise = async (id) => {
     try {
-      await workoutService.resetWorkout(id);
+      if (!navigator.onLine) {
+        await enqueue({ type: "workoutReset", payload: { id } });
+      } else {
+        await workoutService.resetWorkout(id);
+      }
       setExercises(current => current.map(ex => 
         ex.id === id 
           ? { ...ex, completed_sets: 0, last_completed_at: null }
           : ex
       ));
-    } catch { alert("Unable to reset exercise. Please try again."); }
+    } catch (error) { alert(error.message || "Unable to reset exercise. Please try again."); }
   };
 
   const getProgress = (exercise) => {
@@ -218,9 +226,16 @@ export default function WorkoutTracker() {
     if (!window.confirm("Clear entire workout?")) return;
 
     try {
-      await workoutService.deleteAll();
+      if (!navigator.onLine) {
+        await Promise.all(exercises.map((exercise) => enqueue({
+          type: "workoutDelete",
+          payload: { id: exercise.id },
+        })));
+      } else {
+        await workoutService.deleteAll();
+      }
       setExercises([]);
-    } catch { alert("Unable to clear workout. Please try again."); }
+    } catch (error) { alert(error.message || "Unable to clear workout. Please try again."); }
   };
 
   return (
@@ -229,13 +244,14 @@ export default function WorkoutTracker() {
         <h2>Workout Tracker</h2>
 
         {loading && <p className="workout-loading">Loading your workout...</p>}
+        {loadError && <p className="workout-error" role="alert">{loadError}</p>}
         <div className="exercise-form" id="exercise-form">
           <h3>{editingId ? "Edit Exercise" : "Add Exercise"}</h3>
 
           <div className="form-grid">
             <div className="input-wrapper">
-              <label>Category</label>
-              <select value={category} onChange={(e) => { setCategory(e.target.value); setExerciseName(""); setSearchTerm(""); }}>
+              <label htmlFor="workout-category">Category</label>
+              <select id="workout-category" value={category} onChange={(e) => { setCategory(e.target.value); setExerciseName(""); setSearchTerm(""); }}>
                 <option value="">Select Category</option>
                 <option value="Chest">Chest</option>
                 <option value="Back">Back</option>
@@ -249,8 +265,9 @@ export default function WorkoutTracker() {
             </div>
 
             <div className="input-wrapper">
-              <label>Search exercises</label>
+              <label htmlFor="workout-exercise-search">Search exercises</label>
               <input 
+                id="workout-exercise-search"
                 type="text" 
                 placeholder="Search by name" 
                 value={searchTerm} 
@@ -259,8 +276,8 @@ export default function WorkoutTracker() {
               />
             </div>
 
-            <div className="input-wrapper exercise-picker">
-              <label>Choose an exercise</label>
+            <div className="input-wrapper exercise-picker" role="group" aria-labelledby="workout-exercise-label">
+              <label id="workout-exercise-label">Choose an exercise</label>
               <div className="exercise-choice-grid" aria-label="Available exercises">
                 {filteredExercises.map((exercise) => {
                   const baseName = getExerciseBaseName(exercise.name);
@@ -295,23 +312,23 @@ export default function WorkoutTracker() {
             </div>
 
             <div className="input-wrapper">
-              <label>Sets</label>
-              <input type="number" placeholder="Number of sets" value={sets} onChange={(e) => setSets(e.target.value)} min="1" />
+              <label htmlFor="workout-sets">Sets</label>
+              <input id="workout-sets" type="number" placeholder="Number of sets" value={sets} onChange={(e) => setSets(e.target.value)} min="1" />
             </div>
 
             <div className="input-wrapper">
-              <label>Reps per Set</label>
-              <input type="number" placeholder="Reps per set" value={reps} onChange={(e) => setReps(e.target.value)} min="1" />
+              <label htmlFor="workout-reps">Reps per Set</label>
+              <input id="workout-reps" type="number" placeholder="Reps per set" value={reps} onChange={(e) => setReps(e.target.value)} min="1" />
             </div>
 
             <div className="input-wrapper">
-              <label>Weight (kg)</label>
-              <input type="number" placeholder="Weight in kg" value={weight} onChange={(e) => setWeight(e.target.value)} min="0" step="0.5" />
+              <label htmlFor="workout-weight">Weight (kg)</label>
+              <input id="workout-weight" type="number" placeholder="Weight in kg" value={weight} onChange={(e) => setWeight(e.target.value)} min="0" step="0.5" />
             </div>
 
             <div className="input-wrapper">
-              <label>Rest Time (seconds)</label>
-              <input type="number" placeholder="Rest between sets" value={restTime} onChange={(e) => setRestTime(e.target.value)} min="10" step="5" />
+              <label htmlFor="workout-rest-time">Rest Time (seconds)</label>
+              <input id="workout-rest-time" type="number" placeholder="Rest between sets" value={restTime} onChange={(e) => setRestTime(e.target.value)} min="10" step="5" />
             </div>
           </div>
 

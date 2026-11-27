@@ -9,6 +9,7 @@ import DataExport from './components/DataExport';
 import SyncIndicator from './components/SyncIndicator';
 import { flushQueue } from './services/offlineQueue';
 import { nutritionService, weightService, workoutService } from './services/supabaseService';
+import { supabase } from './supabaseClient';
 import './App.css';
 
 function App() {
@@ -16,30 +17,46 @@ function App() {
   const [quickActionsOpen, setQuickActionsOpen] = useState(false);
   const [quickTarget, setQuickTarget] = useState(null);
   const [weightActionRequest, setWeightActionRequest] = useState(0);
+  const [syncError, setSyncError] = useState('');
   const navigateToTab = (tab) => {
     setQuickTarget(null);
     setActiveTab(tab);
   };
   useEffect(() => {
     document.documentElement.dataset.theme = 'dark';
-    localStorage.setItem('fitlab-theme', 'dark');
   }, []);
 
   useEffect(() => {
-    const sync = () => flushQueue({
-      nutritionLog: (payload) => nutritionService.addLog(payload),
-      nutritionLogUpdate: (payload) => nutritionService.updateLog(payload.id, payload.updates),
-      nutritionLogDelete: (payload) => nutritionService.deleteLog(payload.id),
-      weightLog: (payload) => weightService.addLog(payload.weight, payload.date, payload.notes),
-      weightLogUpdate: (payload) => weightService.updateLog(payload.id, payload.updates),
-      weightLogDelete: (payload) => weightService.deleteLog(payload.id),
-      workoutSet: (payload) => workoutService.completeSet(payload.id, payload.completedAt),
-      workoutUpdate: (payload) => workoutService.updateWorkout(payload.id, payload.updates),
-      workoutDelete: (payload) => workoutService.deleteWorkout(payload.id),
-    });
+    const sync = () => {
+      flushQueue({
+        nutritionLog: (payload) => nutritionService.addLog(payload),
+        nutritionLogUpdate: (payload) => nutritionService.updateLog(payload.id, payload.updates),
+        nutritionLogDelete: (payload) => nutritionService.deleteLog(payload.id),
+        weightLog: (payload) => weightService.addLog(payload.weight, payload.date, payload.notes),
+        weightLogUpdate: (payload) => weightService.updateLog(payload.id, payload.updates),
+        weightLogDelete: (payload) => weightService.deleteLog(payload.id),
+        workoutSet: (payload) => workoutService.completeSet(payload.id, payload.completedAt),
+        workoutReset: (payload) => workoutService.resetWorkout(payload.id),
+        workoutUpdate: (payload) => workoutService.updateWorkout(payload.id, payload.updates),
+        workoutDelete: (payload) => workoutService.deleteWorkout(payload.id),
+      }).then(() => setSyncError('')).catch((error) => {
+        console.error('Unable to synchronize pending changes:', error);
+        setSyncError(error.message || 'Unable to synchronize pending changes.');
+      });
+    };
+    let syncTimer;
+    const scheduleSync = () => {
+      window.clearTimeout(syncTimer);
+      syncTimer = window.setTimeout(sync, 0);
+    };
     sync();
     window.addEventListener('online', sync);
-    return () => window.removeEventListener('online', sync);
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(scheduleSync);
+    return () => {
+      window.removeEventListener('online', sync);
+      window.clearTimeout(syncTimer);
+      subscription.unsubscribe();
+    };
   }, []);
 
   const tabs = [
@@ -83,9 +100,9 @@ function App() {
         {activeTab === 'export' && <div className="workspace-stack"><AuthPanel /><DataExport /></div>}
       </main>
 
-      <SyncIndicator />
+      <SyncIndicator syncError={syncError} />
 
-      {quickActionsOpen && <div className="quick-action-menu" role="menu"><button type="button" onClick={() => { setQuickTarget(null); setActiveTab('training'); setQuickActionsOpen(false); }}>Log Workout</button><button type="button" onClick={() => { setQuickTarget('food'); setActiveTab('health'); setQuickActionsOpen(false); }}>Log Food</button><button type="button" onClick={() => { setQuickTarget('weight'); setWeightActionRequest((request) => request + 1); setActiveTab('progress'); setQuickActionsOpen(false); }}>Log Weight</button></div>}
+      {quickActionsOpen && <div className="quick-action-menu" role="group" aria-label="Quick actions"><button type="button" onClick={() => { setQuickTarget(null); setActiveTab('training'); setQuickActionsOpen(false); }}>Log Workout</button><button type="button" onClick={() => { setQuickTarget('food'); setActiveTab('health'); setQuickActionsOpen(false); }}>Log Food</button><button type="button" onClick={() => { setQuickTarget('weight'); setWeightActionRequest((request) => request + 1); setActiveTab('progress'); setQuickActionsOpen(false); }}>Log Weight</button></div>}
       <button className="quick-action" type="button" onClick={() => { setQuickTarget(null); setQuickActionsOpen((open) => !open); }} aria-label="Open quick actions" aria-expanded={quickActionsOpen}>
         <span aria-hidden="true">+</span>
         <span>{quickActionsOpen ? "Close" : "Log activity"}</span>

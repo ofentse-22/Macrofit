@@ -18,8 +18,8 @@ export default function BodyComposition() {
   const w = Number(weight);
   const ageNum = Number(age);
 
-  if (!h || !w || !ageNum) {
-    setError("Please fill all required fields.");
+  if (![h, w, ageNum].every(Number.isFinite) || h <= 0 || w <= 0 || ageNum < 15) {
+    setError("Enter a valid age (15 or older), height, and weight.");
     return;
   }
 
@@ -217,25 +217,26 @@ export default function BodyComposition() {
 
         <div className="input-group">
           <div className="input-wrapper">
-            <label>Age (years)</label>
-            <input type="number" value={age} onChange={(e) => setAge(e.target.value)} placeholder="25" min="15" />
+            <label htmlFor="body-age">Age (years)</label>
+            <input id="body-age" type="number" value={age} onChange={(e) => setAge(e.target.value)} placeholder="25" min="15" />
           </div>
 
           <div className="input-wrapper">
-            <label>Height ({unit})</label>
-            <input type="number" value={height} onChange={(e) => setHeight(e.target.value)} placeholder="175" min="0" step="0.1" />
+            <label htmlFor="body-height">Height ({unit})</label>
+            <input id="body-height" type="number" value={height} onChange={(e) => setHeight(e.target.value)} placeholder="175" min="0" step="0.1" />
           </div>
 
           <div className="input-wrapper">
-            <label>Weight (kg)</label>
-            <input type="number" value={weight} onChange={(e) => setWeight(e.target.value)} placeholder="75" min="0" step="0.1" />
+            <label htmlFor="body-weight">Weight (kg)</label>
+            <input id="body-weight" type="number" value={weight} onChange={(e) => setWeight(e.target.value)} placeholder="75" min="0" step="0.1" />
           </div>
           
 
           <div className="input-wrapper">
-         <label>Activity Level</label>
+         <label htmlFor="body-activity">Activity Level</label>
 
     <select
+    id="body-activity"
     value={activityLevel}
     onChange={(e) => setActivityLevel(e.target.value)}
   >
@@ -257,7 +258,7 @@ export default function BodyComposition() {
             <button className="btn-clear" onClick={clear}>Clear All</button>
           </div>
 
-          {error && <div className="error-message">{error}</div>}
+          {error && <div className="error-message" role="alert">{error}</div>}
         </div>
 
         {results && (
